@@ -17,23 +17,15 @@ from sqlalchemy.orm import Session
 
 from app.engine import service
 from app.models.enums import ChangeReason
-from app.schemas.plan import Feasibility, Plan, PlanChange
+from app.schemas.plan import Plan, PlanChange
 
 
 def recalculate_plan(
     db: Session, goal_id: int, from_date: date, reason: ChangeReason
 ) -> PlanChange | None:
-    service.lock_goal(db, goal_id)
-    plan = service.get_plan(db, goal_id)
-    if plan is None:
-        return None  # 계획이 아직 없으면 아무것도 하지 않는다
-    # TODO(B, 6단계): R8 절차 — 완료 범위 → 남은 범위 → PLANNED 삭제 → 재배분 → 이력 → version+1
-    return PlanChange(
-        version=plan.version,
-        reason=reason,
-        from_date=from_date,
-        feasibility=Feasibility.empty(),
-    )
+    """R8 재계산. 계획이 없으면 None. 지난 날짜는 건드리지 않는다 (시작일 = max(from_date, 오늘)).
+    잠금 실패 시 RECALC_IN_PROGRESS(409)."""
+    return service.recalculate(db, goal_id, from_date, reason)
 
 
 def create_plan(db: Session, goal_id: int) -> Plan:

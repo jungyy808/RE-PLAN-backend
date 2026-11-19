@@ -208,6 +208,16 @@ def _remaining_pages(
     return pages
 
 
+def progress_minutes(
+    chapters: Sequence[LeafChapter], *, rounds: int, mode: RoundMode,
+    done: Sequence[DoneRange] = (),
+) -> tuple[int, int]:
+    """(완료한 예상 분, 전체 예상 분). 진행률은 페이지가 아니라 예상 시간 기준."""
+    total = sum(p.minutes for p in _remaining_pages(chapters, rounds, mode, ()))
+    remaining = sum(p.minutes for p in _remaining_pages(chapters, rounds, mode, done))
+    return total - remaining, total
+
+
 def _to_tasks(day: date, pages: list[_Page]) -> list[TaskDraft]:
     tasks: list[TaskDraft] = []
     for p in pages:

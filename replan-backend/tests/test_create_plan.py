@@ -1,56 +1,17 @@
 """5단계: create_plan 실제 구현 + 10번 API (POST/GET /goals/{goal_id}/plan)."""
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime  # noqa: F401
 
 import pytest
 
 from app.core.errors import AppError, ErrorCode
-from app.core.security import create_access_token
 from app.engine import service
-from app.llm.mock_sqld import sqld_mock
-from app.models import (
-    Book,
-    Chapter,
-    GoalAvailability,
-    ScheduleException,
-    StudyGoal,
-    StudyPlan,
-    StudyTask,
-    User,
-)
-from app.models.enums import TaskStatus, Weekday
+from app.models import Chapter, StudyPlan, StudyTask, User
+from app.models.enums import TaskStatus
+from tests.factories import auth
+from tests.factories import seed_sqld_goal as seed_goal
 
 TODAY = date(2026, 10, 29)
-START, EXAM = date(2026, 10, 29), date(2026, 12, 12)
-
-
-def seed_goal(db, *, email="p@test.com", chapters=True, weekday_minutes=90, weekend_minutes=240):
-    user = User(email=email, password_hash="x", terms_agreed_at=datetime.now())
-    goal = StudyGoal(user=user, exam_name="SQLD", exam_date=EXAM, start_date=START)
-    goal.book = Book(title="SQLD", last_page=300)
-    goal.availability = [
-        GoalAvailability(
-            weekday=d,
-            available_minutes=weekend_minutes if d in (Weekday.SAT, Weekday.SUN) else weekday_minutes,
-        )
-        for d in Weekday
-    ]
-    goal.exceptions = [ScheduleException(date=date(2026, 11, 5), available_minutes=0)]
-    db.add(goal)
-    db.flush()
-    if chapters:  # SQLD 목차 (대단원 + 하위 단원)
-        temp_to_real: dict[int, Chapter] = {}
-        for c in sqld_mock().chapters:
-            row = Chapter(
-                book_id=goal.book.id, parent=temp_to_real.get(c.parent_id), order=c.order,
-                title=c.title, start_page=c.start_page, end_page=c.end_page,
-                study_type=c.study_type, difficulty=c.difficulty,
-                estimated_minutes=c.estimated_minutes,
-            )
-            db.add(row)
-            temp_to_real[c.id] = row
-    db.commit()
-    return goal
 
 
 # ---------- 서비스 ----------
@@ -129,10 +90,6 @@ def test_create_plan_reports_shortage(db):
 @pytest.fixture
 def today(monkeypatch):
     monkeypatch.setattr("app.engine.service.today_seoul", lambda: TODAY)
-
-
-def auth(user_id: int) -> dict:
-    return {"Authorization": f"Bearer {create_access_token(user_id)}"}
 
 
 def test_api_post_then_get_plan(client, db, today):

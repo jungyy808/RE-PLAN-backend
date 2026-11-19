@@ -83,7 +83,9 @@ def test_create_plan_then_recalculate_stub(db):
     change = recalculate_plan(db, goal.id, date(2026, 10, 30), ChangeReason.PARTIAL)
     assert isinstance(change, PlanChange)
     assert change.reason == ChangeReason.PARTIAL
-    assert change.changes == [] and change.feasibility.achievable
+    assert change.version == 2
+    # 가능 시간을 등록하지 않았으므로 배정 0, 달성 불가로 판정
+    assert change.changes == [] and not change.feasibility.achievable
 
 
 def test_engine_does_not_commit(db):
