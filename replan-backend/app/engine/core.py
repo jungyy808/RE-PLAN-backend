@@ -15,13 +15,23 @@
       최종 점검 = 시험 전 2일 (전체 기간 7일 미만이면 0일), 학습 배정 없음
 - 단원은 1페이지 단위로 나누고 예상 시간은 페이지 비율. 나눈 조각이 30분 미만이면 다음 날로.
 
-4단계에서 구현한다. 지금은 시그니처만.
+배분 방식 (allocate)
+1. 회독 → 단원 → 페이지 순으로 '남은 페이지' 한 줄을 만든다. 페이지마다 정수 분을 매긴다.
+   (단원 앞에서 k쪽까지 누적 분 = 반올림(k × 단원분 / 쪽수), 페이지 분 = 누적 차이
+    → 어떻게 나눠도 조각의 합 = 단원 전체 분)
+2. 날짜 d까지의 누적 목표 = 남은 분 × (d까지 가능 분 합 / 전체 가능 분)  (부족하면 가능 분 그대로)
+   → 남은 분량이 기간 전체에 비례해서 퍼진다 (R7).
+3. 날짜마다 누적 목표와 그날 상한 안에서 페이지를 순서대로 채운다.
+4. 그날 마지막 조각이 단원(남은 구간)을 끝내지 못하고 30분 미만이면 빼고 다음 날로 넘긴다.
+5. 시간은 충분한데 페이지가 남으면 목표를 단계적으로 올려 다시 배분한다 (최후엔 앞에서부터 채움).
+   그래도 남으면 그 분량만큼 shortage로 보고한다 (achievable=false).
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from app.models.enums import RoundMode, Weekday
 from app.schemas.plan import Feasibility
@@ -29,6 +39,9 @@ from app.schemas.plan import Feasibility
 MIN_PIECE_MINUTES = 30
 FINAL_REVIEW_DAYS = 2
 SHORT_PERIOD_DAYS = 7  # 전체 기간이 이보다 짧으면 최종 점검 0일
+
+_STRATEGIC_PERCENT = {1: 100, 2: 60}  # 3~5회독은 30
+_STRATEGIC_REST_PERCENT = 30
 
 
 @dataclass(frozen=True)
@@ -81,23 +94,59 @@ class Allocation:
     feasibility: Feasibility
 
 
+# ---------- 단원 ----------
+
 def leaf_chapters(nodes: Sequence[ChapterNode]) -> list[LeafChapter]:
     """트리를 order 순서로 펼쳐 하위 단원이 없는 단원만 돌려준다."""
-    raise NotImplementedError
+    ids = {n.id for n in nodes}
+    children: dict[int | None, list[ChapterNode]] = defaultdict(list)
+    for n in nodes:
+        parent = n.parent_id if n.parent_id in ids else None  # 부모가 목록에 없으면 대단원 취급
+        children[parent].append(n)
+    for kids in children.values():
+        kids.sort(key=lambda n: (n.order, n.id))
+
+    leaves: list[LeafChapter] = []
+
+    def walk(node: ChapterNode, path: list[str]) -> None:
+        titles = [*path, node.title]
+        kids = children.get(node.id, [])
+        if not kids:
+            leaves.append(LeafChapter(
+                node.id, " > ".join(titles), node.start_page, node.end_page,
+                node.estimated_minutes,
+            ))
+        for kid in kids:
+            walk(kid, titles)
+
+    for root in children.get(None, []):
+        walk(root, [])
+    return leaves
+
+
+# ---------- 회독·기간 ----------
+
+def _round_percent(round_no: int, mode: RoundMode) -> int:
+    if mode == RoundMode.FULL:
+        return 100
+    return _STRATEGIC_PERCENT.get(round_no, _STRATEGIC_REST_PERCENT)
 
 
 def round_ratio(round_no: int, mode: RoundMode) -> float:
-    raise NotImplementedError
+    return _round_percent(round_no, mode) / 100
 
 
 def final_review_span(goal_start: date, exam_date: date) -> tuple[date, date] | None:
     """최종 점검 기간 (양끝 포함). 없으면 None."""
-    raise NotImplementedError
+    if (exam_date - goal_start).days < SHORT_PERIOD_DAYS:
+        return None
+    return exam_date - timedelta(days=FINAL_REVIEW_DAYS), exam_date - timedelta(days=1)
 
 
 def last_study_day(goal_start: date, exam_date: date) -> date:
     """학습을 배정할 수 있는 마지막 날 (시험 당일·최종 점검 제외)."""
-    raise NotImplementedError
+    span = final_review_span(goal_start, exam_date)
+    return (span[0] if span else exam_date) - timedelta(days=1)
 
 
 def build_calendar(
@@ -107,7 +156,69 @@ def build_calendar(
     exceptions: Mapping[date, int],
 ) -> dict[date, int]:
     """from_date ~ to_date (양끝 포함) 날짜별 가능 분. 0분인 날도 0으로 포함."""
-    raise NotImplementedError
+    cal: dict[date, int] = {}
+    d = from_date
+    while d <= to_date:
+        cal[d] = exceptions[d] if d in exceptions else weekly.get(Weekday.from_date(d), 0)
+        d += timedelta(days=1)
+    return cal
+
+
+# ---------- 배분 ----------
+
+@dataclass(frozen=True)
+class _Page:
+    round: int
+    chapter_id: int
+    page: int
+    minutes: int
+    run: int  # 같은 회독·단원의 연속 구간 번호 (조각 경계 판단용)
+
+
+def _half_up(numerator: int, denominator: int) -> int:
+    """음이 아닌 분수의 반올림 (0.5 → 올림)."""
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def _remaining_pages(
+    chapters: Sequence[LeafChapter], rounds: int, mode: RoundMode, done: Sequence[DoneRange]
+) -> list[_Page]:
+    done_pages: dict[tuple[int, int], set[int]] = defaultdict(set)
+    for r in done:
+        done_pages[(r.round, r.chapter_id)].update(range(r.start_page, r.end_page + 1))
+
+    pages: list[_Page] = []
+    run = 0
+    for round_no in range(1, rounds + 1):
+        pct = _round_percent(round_no, mode)
+        for ch in chapters:
+            total = _half_up(ch.estimated_minutes * pct, 100)
+            n = ch.end_page - ch.start_page + 1
+            finished = done_pages[(round_no, ch.id)]
+            prev_done = True
+            for k, page in enumerate(range(ch.start_page, ch.end_page + 1), start=1):
+                if page in finished:
+                    prev_done = True
+                    continue
+                if prev_done:
+                    run += 1
+                    prev_done = False
+                minutes = _half_up(k * total, n) - _half_up((k - 1) * total, n)
+                pages.append(_Page(round_no, ch.id, page, minutes, run))
+    return pages
+
+
+def _to_tasks(day: date, pages: list[_Page]) -> list[TaskDraft]:
+    tasks: list[TaskDraft] = []
+    for p in pages:
+        last = tasks[-1] if tasks else None
+        if last and last.round == p.round and last.chapter_id == p.chapter_id \
+                and last.end_page + 1 == p.page:
+            tasks[-1] = TaskDraft(day, p.round, p.chapter_id, last.start_page, p.page,
+                                  last.estimated_minutes + p.minutes)
+        else:
+            tasks.append(TaskDraft(day, p.round, p.chapter_id, p.page, p.page, p.minutes))
+    return tasks
 
 
 def allocate(
@@ -118,9 +229,83 @@ def allocate(
     days: Mapping[date, int],
     done: Sequence[DoneRange] = (),
 ) -> Allocation:
-    """남은 범위를 days(날짜 오름차순 가능 분)에 배분한다.
+    """남은 범위를 days(날짜별 가능 분)에 배분한다.
 
     task는 date → round → 단원 순서 → 페이지 순서로 정렬해 돌려준다.
     feasibility: remaining_minutes = 남은 예상 분 합, available_minutes = days 합.
     """
-    raise NotImplementedError
+    pages = _remaining_pages(chapters, rounds, mode, done)
+    remaining = sum(p.minutes for p in pages)
+    available = sum(max(m, 0) for m in days.values())
+
+    # 고르게 퍼뜨린 결과 페이지가 남으면(30분 규칙·페이지 단위 때문에) 목표를 조금씩 올려 다시 배분.
+    # 마지막 시도는 target = available (앞에서부터 꽉 채움).
+    target = min(remaining, available)
+    best: tuple[list[TaskDraft], int] | None = None
+    for attempt in range(_MAX_RETARGET):
+        tasks, assigned = _fill(pages, days, target, available)
+        if best is None or assigned > best[1]:
+            best = (tasks, assigned)
+        if assigned == remaining or target >= available:
+            break
+        step = remaining - assigned
+        target = available if attempt == _MAX_RETARGET - 2 else min(available, target + step)
+    tasks, assigned = best if best else ([], 0)
+
+    unassigned = remaining - assigned
+    shortage = max(remaining - available, unassigned, 0)
+    return Allocation(
+        tasks=tasks,
+        feasibility=Feasibility(
+            achievable=shortage == 0,
+            remaining_minutes=remaining,
+            available_minutes=available,
+            shortage_minutes=shortage,
+        ),
+    )
+
+
+_MAX_RETARGET = 12
+
+
+def _fill(
+    pages: list[_Page], days: Mapping[date, int], target: int, available: int
+) -> tuple[list[TaskDraft], int]:
+    """누적 목표 = target × (누적 가능 분 / available) 안에서 날짜별로 채운다.
+    정수 비교로 부동소수 오차를 피한다."""
+    tasks: list[TaskDraft] = []
+    i = 0
+    assigned = 0
+    cum_available = 0
+    for day in sorted(days):
+        cap = days[day]
+        if cap <= 0:
+            continue  # R3
+        cum_available += cap
+        start_i, used = i, 0
+        while i < len(pages):
+            m = pages[i].minutes
+            if used + m > cap:  # R4
+                break
+            if (assigned + m) * available > target * cum_available:  # R7
+                break
+            used += m
+            assigned += m
+            i += 1
+
+        # 30분 규칙: 마지막 조각이 구간을 끝내지 못했고 30분 미만이면 다음 날로
+        if i > start_i and i < len(pages) and pages[i].run == pages[i - 1].run:
+            run = pages[i - 1].run
+            j = i
+            while j > start_i and pages[j - 1].run == run:
+                j -= 1
+            piece = sum(p.minutes for p in pages[j:i])
+            if piece < MIN_PIECE_MINUTES:
+                assigned -= piece
+                i = j
+
+        if i > start_i:
+            tasks.extend(_to_tasks(day, pages[start_i:i]))
+        if i >= len(pages):
+            break
+    return tasks, assigned
