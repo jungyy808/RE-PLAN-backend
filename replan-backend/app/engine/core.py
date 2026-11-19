@@ -252,8 +252,10 @@ def allocate(
         target = available if attempt == _MAX_RETARGET - 2 else min(available, target + step)
     tasks, assigned = best if best else ([], 0)
 
+    # 시간이 모자라면 shortage = 남은 분 - 가능 분 (R11).
+    # 시간은 충분한데 규칙(30분·하루 상한) 때문에 못 넣은 분량이 있으면 그 분량.
     unassigned = remaining - assigned
-    shortage = max(remaining - available, unassigned, 0)
+    shortage = remaining - available if remaining > available else unassigned
     return Allocation(
         tasks=tasks,
         feasibility=Feasibility(
