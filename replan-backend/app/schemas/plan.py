@@ -118,6 +118,12 @@ class TodayView(BaseModel):
     warnings: list[WarningItem] = []
 
 
+class UnrecordedList(BaseModel):
+    """22 기록이 비어 있는 지난 task (조회 시점 기준, R12). date → round → 단원 순서."""
+
+    tasks: list[Task]
+
+
 class RoundSpan(BaseModel):
     round: int
     label: str  # 예: "1회독"

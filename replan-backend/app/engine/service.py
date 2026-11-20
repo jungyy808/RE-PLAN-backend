@@ -33,6 +33,7 @@ from app.schemas.plan import (
     Task,
     TaskDetail,
     TodayView,
+    UnrecordedList,
 )
 
 # ---------- 읽기 ----------
@@ -353,7 +354,8 @@ def record(
     """진도 기록. completed_page: start-1 = 미진행, end = 완료, 그 사이 = 일부 진행.
 
     - 기록은 task의 원래 날짜로 저장 (R12)
-    - 계획대로 끝냈으면(PLANNED·DONE → DONE) 재계산하지 않는다 (15)
+    - 계획대로 끝냈으면(PLANNED·DONE → DONE) 재계산하지 않는다 (15).
+      단, 늦게 입력한 task의 페이지가 이미 다른 날에 재배분돼 있으면 중복을 없애려 재계산한다 (22)
     - 그 외(일부·미진행·정정)는 max(task 날짜 + 1, 오늘)부터 재계산
     """
     today = today or today_seoul()
@@ -383,7 +385,8 @@ def record(
     db.flush()
 
     plan_change = None
-    if not (new == TaskStatus.DONE and old in (TaskStatus.PLANNED, TaskStatus.DONE)):
+    on_plan = new == TaskStatus.DONE and old in (TaskStatus.PLANNED, TaskStatus.DONE)
+    if not on_plan or _pages_reassigned(db, task):
         reason = ChangeReason.SKIP if new == TaskStatus.SKIPPED else ChangeReason.PARTIAL
         plan_change = recalculate(
             db, goal.id, max(task.date + timedelta(days=1), today), reason, today=today
@@ -405,6 +408,32 @@ def record(
         next_task=to_task(nxt, inputs.titles) if nxt else None,
         plan_change=plan_change,
     )
+
+
+def _pages_reassigned(db: Session, task: StudyTask) -> bool:
+    """지난 미기록 task의 페이지가 재계산으로 다른 PLANNED task에 이미 배정됐는지 (늦은 입력, 22)."""
+    return db.scalar(
+        select(StudyTask.id).where(
+            StudyTask.plan_id == task.plan_id,
+            StudyTask.id != task.id,
+            StudyTask.status == TaskStatus.PLANNED,
+            StudyTask.round == task.round,
+            StudyTask.chapter_id == task.chapter_id,
+            StudyTask.start_page <= task.end_page,
+            StudyTask.end_page >= task.start_page,
+        ).limit(1)
+    ) is not None
+
+
+def unrecorded(db: Session, goal: StudyGoal, *, today: date | None = None) -> UnrecordedList:
+    """22: 날짜가 지났는데 기록이 없는 PLANNED task (배치 없이 조회 시 계산)."""
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    inputs = load_inputs(db, goal)
+    return UnrecordedList(tasks=[
+        to_task(t, inputs.titles) for t in plan_tasks(db, plan, inputs.order)
+        if t.status == TaskStatus.PLANNED and t.date < today
+    ])
 
 
 # ---------- 11 오늘 ----------

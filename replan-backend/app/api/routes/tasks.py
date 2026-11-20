@@ -1,4 +1,4 @@
-"""11 오늘 · 12 오늘의 학습(상세·미진행) · 13 진도 기록 · 15 기록 완료 (B)."""
+"""11 오늘 · 12 오늘의 학습(상세·미진행) · 13 진도 기록 · 15 기록 완료 · 22 미진행 정정 (B)."""
 from fastapi import APIRouter
 
 from app.api.deps import DB, CurrentUser, get_owned_goal
@@ -6,7 +6,14 @@ from app.core.errors import AppError, ErrorCode
 from app.engine import service
 from app.models import StudyGoal, StudyPlan, StudyTask, User
 from app.schemas.common import ErrorResponse
-from app.schemas.plan import CompleteIn, ProgressRecordIn, RecordResult, TaskDetail, TodayView
+from app.schemas.plan import (
+    CompleteIn,
+    ProgressRecordIn,
+    RecordResult,
+    TaskDetail,
+    TodayView,
+    UnrecordedList,
+)
 
 router = APIRouter(tags=["tasks"])
 
@@ -31,6 +38,13 @@ def _owned_task(db, user: User, task_id: int) -> tuple[StudyGoal, StudyTask]:
 def today(goal_id: int, db: DB, user: CurrentUser) -> TodayView:
     goal = get_owned_goal(db, user, goal_id)
     return service.today_view(db, goal)
+
+
+@router.get("/goals/{goal_id}/unrecorded", responses=_ERRORS)
+def unrecorded(goal_id: int, db: DB, user: CurrentUser) -> UnrecordedList:
+    """기록이 비어 있는 지난 task (22). 정정은 13·15, 미진행 확정은 skip."""
+    goal = get_owned_goal(db, user, goal_id)
+    return service.unrecorded(db, goal)
 
 
 @router.get("/tasks/{task_id}", responses=_ERRORS)
