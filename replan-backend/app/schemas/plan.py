@@ -180,3 +180,57 @@ class AdjustResult(BaseModel):
     option: AdjustOption
     feasibility: Feasibility
     plan_change: PlanChange | None  # 현재 목표 유지는 재계산하지 않으므로 null
+
+
+# ---------- 16 캘린더 ----------
+
+class CalendarDay(BaseModel):
+    date: dt.date
+    day_status: DayStatus | None  # task도 없고 학습 불가일도 아니면 null (계획 기간 밖, 최종 점검일 등)
+    available_minutes: int
+    planned_minutes: int  # 그날 task 예상 시간 합 (SKIPPED 제외)
+    task_count: int
+
+
+class CalendarMonth(BaseModel):
+    month: str  # "YYYY-MM"
+    days: list[CalendarDay]  # 그 달의 모든 날짜, 날짜순
+
+
+class DayView(BaseModel):
+    date: dt.date
+    day_status: DayStatus | None
+    available_minutes: int
+    tasks: list[Task]
+
+
+# ---------- 19 학습 현황 ----------
+
+class RoundProgress(BaseModel):
+    round: int
+    completed_minutes: int
+    total_minutes: int
+    progress_percent: int
+
+
+class WeekProgress(BaseModel):
+    """이번 주(월~일) 중 오늘까지. 분모 = task가 있는 학습일 (학습 불가일 제외, R3), 분자 = DONE인 날."""
+
+    start_date: dt.date
+    end_date: dt.date
+    study_days: int
+    done_days: int
+    completion_percent: int
+
+
+class Stats(BaseModel):
+    d_day: int
+    target_rounds: int
+    completed_minutes: int
+    total_minutes: int
+    progress_percent: int  # 예상 시간 기준, 전 회독 합산
+    rounds: list[RoundProgress]
+    week: WeekProgress
+    remaining_minutes: int  # 남은 학습량
+    available_minutes: int  # 오늘부터 남은 가능 시간 (= feasibility.available_minutes)
+    feasibility: Feasibility

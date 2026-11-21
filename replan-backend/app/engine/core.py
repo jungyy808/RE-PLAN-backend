@@ -218,6 +218,20 @@ def progress_minutes(
     return total - remaining, total
 
 
+def round_progress(
+    chapters: Sequence[LeafChapter], *, rounds: int, mode: RoundMode,
+    done: Sequence[DoneRange] = (),
+) -> list[tuple[int, int, int]]:
+    """회독별 (회독, 완료 분, 전체 분). R10: 회독마다 따로 계산."""
+    total: dict[int, int] = defaultdict(int)
+    remaining: dict[int, int] = defaultdict(int)
+    for p in _remaining_pages(chapters, rounds, mode, ()):
+        total[p.round] += p.minutes
+    for p in _remaining_pages(chapters, rounds, mode, done):
+        remaining[p.round] += p.minutes
+    return [(r, total[r] - remaining[r], total[r]) for r in range(1, rounds + 1)]
+
+
 def _to_tasks(day: date, pages: list[_Page]) -> list[TaskDraft]:
     tasks: list[TaskDraft] = []
     for p in pages:

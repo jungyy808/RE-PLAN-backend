@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import calendar
 from datetime import date, timedelta
 
 from sqlalchemy import select
@@ -23,6 +24,9 @@ from app.schemas.plan import (
     AdjustChoice,
     AdjustOption,
     AdjustResult,
+    CalendarDay,
+    CalendarMonth,
+    DayView,
     ChangedTask,
     DateSpan,
     DayChange,
@@ -33,11 +37,14 @@ from app.schemas.plan import (
     PlanChange,
     PreservedRange,
     RecordResult,
+    RoundProgress,
+    Stats,
     RoundSpan,
     Task,
     TaskDetail,
     TodayView,
     UnrecordedList,
+    WeekProgress,
 )
 
 # ---------- 읽기 ----------
@@ -546,4 +553,102 @@ def today_view(db: Session, goal: StudyGoal, *, today: date | None = None) -> To
         warnings=[WarningItem(
             code="UNRECORDED_TASKS", message=f"기록하지 않은 지난 학습이 {unrecorded}개 있어요.",
         )] if unrecorded else [],
+    )
+
+
+# ---------- 16 캘린더 ----------
+
+def _percent(part: int, whole: int) -> int:
+    return part * 100 // whole if whole else 0
+
+
+def calendar_month(
+    db: Session, goal: StudyGoal, year: int, month: int, *, today: date | None = None
+) -> CalendarMonth:
+    """그 달의 날짜별 상태. 여러 task는 day_status 규칙으로 합친다 (R2·R3·R5)."""
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    inputs = load_inputs(db, goal)
+    by_day: dict[date, list[StudyTask]] = defaultdict(list)
+    for t in plan_tasks(db, plan, inputs.order):
+        if t.date.year == year and t.date.month == month:
+            by_day[t.date].append(t)
+
+    days = []
+    for n in range(1, calendar.monthrange(year, month)[1] + 1):
+        d = date(year, month, n)
+        tasks = by_day.get(d, [])
+        available = inputs.minutes_on(d)
+        days.append(CalendarDay(
+            date=d,
+            day_status=day_status(tasks, available, past=d < today),
+            available_minutes=available,
+            planned_minutes=sum(
+                t.estimated_minutes for t in tasks if t.status != TaskStatus.SKIPPED
+            ),
+            task_count=len(tasks),
+        ))
+    return CalendarMonth(month=f"{year:04d}-{month:02d}", days=days)
+
+
+def day_view(db: Session, goal: StudyGoal, d: date, *, today: date | None = None) -> DayView:
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    inputs = load_inputs(db, goal)
+    tasks = [t for t in plan_tasks(db, plan, inputs.order) if t.date == d]
+    available = inputs.minutes_on(d)
+    return DayView(
+        date=d,
+        day_status=day_status(tasks, available, past=d < today),
+        available_minutes=available,
+        tasks=[to_task(t, inputs.titles) for t in tasks],
+    )
+
+
+# ---------- 19 학습 현황 ----------
+
+def stats(db: Session, goal: StudyGoal, *, today: date | None = None) -> Stats:
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    inputs = load_inputs(db, goal)
+    tasks = plan_tasks(db, plan, inputs.order)
+    done = done_ranges(tasks)
+
+    rounds = core.round_progress(
+        inputs.leaves, rounds=goal.target_rounds, mode=goal.round_mode, done=done
+    )
+    completed = sum(c for _, c, _ in rounds)
+    total = sum(t for _, _, t in rounds)
+
+    week_start = today - timedelta(days=today.weekday())
+    by_day: dict[date, list[StudyTask]] = defaultdict(list)
+    for t in tasks:
+        if week_start <= t.date <= today:
+            by_day[t.date].append(t)
+    study = {d: ts for d, ts in by_day.items() if inputs.minutes_on(d) > 0}  # R3
+    done_days = sum(
+        1 for d, ts in study.items()
+        if day_status(ts, inputs.minutes_on(d), past=d < today) == DayStatus.DONE
+    )
+
+    f = evaluate(goal, inputs, tasks, today)
+    return Stats(
+        d_day=(goal.exam_date - today).days,
+        target_rounds=goal.target_rounds,
+        completed_minutes=completed,
+        total_minutes=total,
+        progress_percent=_percent(completed, total),
+        rounds=[
+            RoundProgress(round=r, completed_minutes=c, total_minutes=t,
+                          progress_percent=_percent(c, t))
+            for r, c, t in rounds
+        ],
+        week=WeekProgress(
+            start_date=week_start, end_date=week_start + timedelta(days=6),
+            study_days=len(study), done_days=done_days,
+            completion_percent=_percent(done_days, len(study)),
+        ),
+        remaining_minutes=total - completed,
+        available_minutes=f.available_minutes,
+        feasibility=f,
     )
