@@ -20,10 +20,14 @@ from app.models import Chapter, PlanChangeLog, StudyGoal, StudyLog, StudyPlan, S
 from app.models.enums import ChangeReason, DayStatus, TaskStatus, Weekday
 from app.schemas.common import WarningItem
 from app.schemas.plan import (
+    AdjustChoice,
+    AdjustOption,
+    AdjustResult,
     ChangedTask,
     DateSpan,
     DayChange,
     Feasibility,
+    FeasibilityView,
     PageRange,
     Plan,
     PlanChange,
@@ -138,12 +142,16 @@ def free_calendar(
     return cal
 
 
-def evaluate(goal: StudyGoal, inputs: GoalInputs, tasks: list[StudyTask], today: date) -> Feasibility:
-    """지금 다시 계산한다면 남은 분량이 들어가는지 (R11). 저장하지 않고 조회 때마다 판정."""
+def evaluate(
+    goal: StudyGoal, inputs: GoalInputs, tasks: list[StudyTask], today: date,
+    *, rounds: int | None = None,
+) -> Feasibility:
+    """지금 다시 계산한다면 남은 분량이 들어가는지 (R11). 저장하지 않고 조회 때마다 판정.
+    rounds를 주면 회독 수를 바꿨다고 가정하고 판정한다 (18 추천용, 저장하지 않음)."""
     from_date = max(goal.start_date, today)
     occupied = [t for t in tasks if t.status != TaskStatus.PLANNED]
     return core.allocate(
-        inputs.leaves, rounds=goal.target_rounds, mode=goal.round_mode,
+        inputs.leaves, rounds=rounds or goal.target_rounds, mode=goal.round_mode,
         days=free_calendar(goal, inputs, from_date, occupied), done=done_ranges(tasks),
     ).feasibility
 
@@ -434,6 +442,77 @@ def unrecorded(db: Session, goal: StudyGoal, *, today: date | None = None) -> Un
         to_task(t, inputs.titles) for t in plan_tasks(db, plan, inputs.order)
         if t.status == TaskStatus.PLANNED and t.date < today
     ])
+
+
+# ---------- 18 목표 조정 제안 ----------
+
+_LABELS = {
+    AdjustOption.INCREASE_TIME: "공부 시간 늘리기",
+    AdjustOption.REDUCE_ROUNDS: "회독 수 줄이기",
+    AdjustOption.FOCUS_CHAPTERS: "중요 단원 중심으로",
+    AdjustOption.KEEP_GOAL: "현재 목표 유지",
+}
+
+
+def feasibility_view(db: Session, goal: StudyGoal, *, today: date | None = None) -> FeasibilityView:
+    """달성 불가면 사유·부족 시간·선택지 4개 (R11: 목표는 바꾸지 않고 판정만)."""
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    inputs = load_inputs(db, goal)
+    tasks = plan_tasks(db, plan, inputs.order)
+    f = evaluate(goal, inputs, tasks, today)
+    if f.achievable:
+        return FeasibilityView(feasibility=f, target_rounds=goal.target_rounds, reason=None,
+                               options=[])
+
+    suggested = next(
+        (r for r in range(goal.target_rounds - 1, 0, -1)
+         if evaluate(goal, inputs, tasks, today, rounds=r).achievable),
+        None,
+    )
+    available = {
+        AdjustOption.INCREASE_TIME: True,
+        AdjustOption.REDUCE_ROUNDS: suggested is not None,
+        AdjustOption.FOCUS_CHAPTERS: False,  # 시연 범위 밖
+        AdjustOption.KEEP_GOAL: True,
+    }
+    return FeasibilityView(
+        feasibility=f,
+        target_rounds=goal.target_rounds,
+        reason=(
+            f"남은 학습량 {f.remaining_minutes}분에 비해 시험 전까지 공부할 수 있는 시간이 "
+            f"{f.shortage_minutes}분 부족해요."
+        ),
+        options=[
+            AdjustChoice(
+                option=o, label=_LABELS[o], available=available[o],
+                suggested_target_rounds=suggested if o == AdjustOption.REDUCE_ROUNDS else None,
+            )
+            for o in AdjustOption
+        ],
+    )
+
+
+def adjust(
+    db: Session, goal: StudyGoal, option: AdjustOption, *, today: date | None = None
+) -> AdjustResult:
+    """B는 '현재 목표 유지'만 처리한다: 목표·계획을 바꾸지 않고 판정만 돌려준다.
+    회독 수 변경은 PATCH /goals/{id}(20, A), 시간 변경은 08 화면에서 한다."""
+    today = today or today_seoul()
+    plan = require_plan(db, goal.id)
+    if option != AdjustOption.KEEP_GOAL:
+        guide = {
+            AdjustOption.REDUCE_ROUNDS: "회독 수는 PATCH /goals/{goal_id}로 변경합니다.",
+            AdjustOption.INCREASE_TIME: "공부 시간은 요일별 시간 설정(08)에서 변경합니다.",
+            AdjustOption.FOCUS_CHAPTERS: "아직 지원하지 않는 선택지입니다.",
+        }[option]
+        raise AppError(ErrorCode.VALIDATION_ERROR, fields={"option": guide})
+    inputs = load_inputs(db, goal)
+    return AdjustResult(
+        option=option,
+        feasibility=evaluate(goal, inputs, plan_tasks(db, plan, inputs.order), today),
+        plan_change=None,
+    )
 
 
 # ---------- 11 오늘 ----------

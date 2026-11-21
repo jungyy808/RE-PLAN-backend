@@ -1,5 +1,6 @@
 """B 담당 스키마 — Task, 진도 기록, Feasibility, PlanChange, Plan (데이터 형식 4장)."""
 import datetime as dt
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
@@ -144,3 +145,38 @@ class Plan(BaseModel):
     final_review: DateSpan | None = None
     first_task: Task | None = None
     feasibility: Feasibility
+
+
+# ---------- 18 목표 조정 제안 ----------
+
+class AdjustOption(StrEnum):
+    INCREASE_TIME = "INCREASE_TIME"    # 공부 시간 늘리기 → 08 화면으로 이동만
+    REDUCE_ROUNDS = "REDUCE_ROUNDS"    # 회독 수 줄이기 → A의 PATCH /goals/{id} (20)
+    FOCUS_CHAPTERS = "FOCUS_CHAPTERS"  # 중요 단원 중심 → 시연 범위 밖
+    KEEP_GOAL = "KEEP_GOAL"            # 현재 목표 유지 → POST /goals/{id}/adjust
+
+
+class AdjustChoice(BaseModel):
+    option: AdjustOption
+    label: str
+    available: bool
+    suggested_target_rounds: int | None = None  # REDUCE_ROUNDS만: 달성 가능한 가장 큰 회독 수
+
+
+class FeasibilityView(BaseModel):
+    """18. 달성 가능하면 reason=null, options=[]."""
+
+    feasibility: Feasibility
+    target_rounds: int
+    reason: str | None
+    options: list[AdjustChoice]
+
+
+class AdjustIn(BaseModel):
+    option: AdjustOption
+
+
+class AdjustResult(BaseModel):
+    option: AdjustOption
+    feasibility: Feasibility
+    plan_change: PlanChange | None  # 현재 목표 유지는 재계산하지 않으므로 null
