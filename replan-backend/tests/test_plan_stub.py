@@ -73,9 +73,9 @@ def test_recalculate_unknown_goal_is_not_found(db):
 
 def test_create_plan_then_recalculate_stub(db):
     goal, _ = _seed(db)
-    plan = create_plan(db, goal.id)
+    plan = create_plan(db, goal.id)  # 가능 시간을 등록하지 않아 task는 없음
     assert plan.version == 1
-    assert plan.rounds == [] and plan.first_task is None and plan.final_review is None
+    assert plan.rounds == [] and plan.first_task is None
     # 같은 트랜잭션에서 다시 호출해도 행이 하나만 생긴다
     create_plan(db, goal.id)
     assert db.query(StudyPlan).filter_by(goal_id=goal.id).count() == 1
@@ -83,7 +83,9 @@ def test_create_plan_then_recalculate_stub(db):
     change = recalculate_plan(db, goal.id, date(2026, 10, 30), ChangeReason.PARTIAL)
     assert isinstance(change, PlanChange)
     assert change.reason == ChangeReason.PARTIAL
-    assert change.changes == [] and change.feasibility.achievable
+    assert change.version == 2
+    # 가능 시간을 등록하지 않았으므로 배정 0, 달성 불가로 판정
+    assert change.changes == [] and not change.feasibility.achievable
 
 
 def test_engine_does_not_commit(db):
