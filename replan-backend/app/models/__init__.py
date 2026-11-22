@@ -6,9 +6,8 @@ B 담당: study_plans, study_tasks, study_logs, plan_change_logs → B가 파일
 from app.models.availability import GoalAvailability, ScheduleException
 from app.models.book import Book, Chapter
 from app.models.goal import StudyGoal
+from app.models.plan import PlanChangeLog, StudyLog, StudyPlan, StudyTask  # B
 from app.models.user import User
-
-# from app.models.plan import StudyPlan, StudyTask, StudyLog, PlanChangeLog  # B
 
 __all__ = [
     "User",
@@ -17,4 +16,8 @@ __all__ = [
     "Chapter",
     "GoalAvailability",
     "ScheduleException",
+    "StudyPlan",
+    "StudyTask",
+    "StudyLog",
+    "PlanChangeLog",
 ]
