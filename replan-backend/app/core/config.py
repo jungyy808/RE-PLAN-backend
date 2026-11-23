@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,8 +23,18 @@ class Settings(BaseSettings):
     # LLM 호출이 실패하면 true: SQLD 고정 응답으로 폴백(시연용) / false: TOC_ANALYSIS_FAILED(21 재시도 안내)
     llm_fallback_on_error: bool = True
 
-    # CORS (프론트 개발 서버)
+    # CORS (프론트 개발 서버). 배포 시 CORS_ORIGINS='["https://프론트주소"]'
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg3(cls, v: str) -> str:
+        """Render·Railway 등은 postgres:// 또는 postgresql:// 주소를 준다.
+        드라이버를 안 쓰면 SQLAlchemy가 psycopg2를 찾으므로 psycopg(3)로 바꿔 끼운다."""
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
 
 @lru_cache
