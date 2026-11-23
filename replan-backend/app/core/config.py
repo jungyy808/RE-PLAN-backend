@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_model: str = "claude-sonnet-4-5"
     llm_timeout_seconds: float = 60.0
+    # LLM 호출이 실패하면 true: SQLD 고정 응답으로 폴백(시연용) / false: TOC_ANALYSIS_FAILED(21 재시도 안내)
+    llm_fallback_on_error: bool = True
 
     # CORS (프론트 개발 서버)
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:5173"]

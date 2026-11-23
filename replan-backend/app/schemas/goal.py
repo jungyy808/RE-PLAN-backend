@@ -2,7 +2,8 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.enums import RoundMode
+from app.models.enums import RoundMode, Weekday
+from app.schemas.plan import PlanChange
 
 
 class GoalCreate(BaseModel):  # 04 — 목표와 교재를 함께 생성
@@ -35,7 +36,7 @@ class BookRead(BaseModel):
     last_page: int
 
 
-class GoalRead(BaseModel):  # 03 목록 아이템, 20 상세
+class GoalRead(BaseModel):  # 03 목록 아이템
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -45,3 +46,14 @@ class GoalRead(BaseModel):  # 03 목록 아이템, 20 상세
     target_rounds: int
     round_mode: RoundMode
     book: BookRead | None
+
+
+class GoalDetail(GoalRead):  # 20 내 목표
+    weekly: dict[Weekday, int] | None  # 08을 아직 안 했으면 null
+    chapter_count: int
+    has_plan: bool
+
+
+class GoalUpdated(BaseModel):  # 07·20 PATCH 응답
+    goal: GoalRead
+    plan_change: PlanChange | None  # 계획이 없거나 바뀐 값이 없으면 null
