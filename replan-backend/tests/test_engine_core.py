@@ -298,3 +298,16 @@ def test_fully_done_chapter_is_skipped():
                       days=days_from(D0, [120]), done=done)
     assert result.tasks == []
     assert result.feasibility.remaining_minutes == 0
+
+
+def test_done_pages_count_even_if_chapter_was_split():
+    """완료 기록의 단원이 나중에 하위 단원으로 쪼개져도(23 단원 추가) 그 페이지는 완료로 본다.
+    배분 단위끼리는 페이지가 겹치지 않으므로 (회독, 페이지)로 맞춘다."""
+    from app.engine.core import progress_minutes
+
+    leaves = [LeafChapter(11, "A > A-1", 1, 10, 100)]  # 원래 단원 1(1~10p)이 11로 쪼개짐
+    done = [DoneRange(1, 1, 1, 4)]  # 완료 기록은 옛 단원 id 1
+    assert progress_minutes(leaves, rounds=1, mode=RoundMode.FULL, done=done) == (40, 100)
+    result = allocate(leaves, rounds=1, mode=RoundMode.FULL, done=done,
+                      days=days_from(D0, [100, 100]))
+    assert min(t.start_page for t in result.tasks) == 5

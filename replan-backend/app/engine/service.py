@@ -433,8 +433,7 @@ def _pages_reassigned(db: Session, task: StudyTask) -> bool:
             StudyTask.id != task.id,
             StudyTask.status == TaskStatus.PLANNED,
             StudyTask.round == task.round,
-            StudyTask.chapter_id == task.chapter_id,
-            StudyTask.start_page <= task.end_page,
+            StudyTask.start_page <= task.end_page,  # 단원이 쪼개졌어도 페이지로 판단
             StudyTask.end_page >= task.start_page,
         ).limit(1)
     ) is not None

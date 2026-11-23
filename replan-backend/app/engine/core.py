@@ -183,9 +183,11 @@ def _half_up(numerator: int, denominator: int) -> int:
 def _remaining_pages(
     chapters: Sequence[LeafChapter], rounds: int, mode: RoundMode, done: Sequence[DoneRange]
 ) -> list[_Page]:
-    done_pages: dict[tuple[int, int], set[int]] = defaultdict(set)
+    # (회독, 페이지)로 맞춘다: 배분 단위끼리는 페이지가 겹치지 않으므로, 완료 기록의 단원이
+    # 나중에 하위 단원으로 쪼개져도(23) 그 페이지는 완료로 남는다.
+    done_pages: dict[int, set[int]] = defaultdict(set)
     for r in done:
-        done_pages[(r.round, r.chapter_id)].update(range(r.start_page, r.end_page + 1))
+        done_pages[r.round].update(range(r.start_page, r.end_page + 1))
 
     pages: list[_Page] = []
     run = 0
@@ -194,7 +196,7 @@ def _remaining_pages(
         for ch in chapters:
             total = _half_up(ch.estimated_minutes * pct, 100)
             n = ch.end_page - ch.start_page + 1
-            finished = done_pages[(round_no, ch.id)]
+            finished = done_pages[round_no]
             prev_done = True
             for k, page in enumerate(range(ch.start_page, ch.end_page + 1), start=1):
                 if page in finished:
