@@ -25,6 +25,7 @@ class ErrorCode(StrEnum):
     TOC_ANALYSIS_FAILED = "TOC_ANALYSIS_FAILED"
     ANALYSIS_IN_PROGRESS = "ANALYSIS_IN_PROGRESS"
     RECALC_IN_PROGRESS = "RECALC_IN_PROGRESS"
+    PLAN_EXISTS = "PLAN_EXISTS"  # A 추가: 계획 생성 후 06 전체 교체 시도
 
 
 HTTP_STATUS: dict[ErrorCode, int] = {
@@ -41,6 +42,7 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.TOC_ANALYSIS_FAILED: 502,
     ErrorCode.ANALYSIS_IN_PROGRESS: 409,
     ErrorCode.RECALC_IN_PROGRESS: 409,
+    ErrorCode.PLAN_EXISTS: 409,
 }
 
 DEFAULT_MESSAGE: dict[ErrorCode, str] = {
@@ -57,6 +59,7 @@ DEFAULT_MESSAGE: dict[ErrorCode, str] = {
     ErrorCode.TOC_ANALYSIS_FAILED: "목차 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.",
     ErrorCode.ANALYSIS_IN_PROGRESS: "목차를 분석하는 중입니다.",
     ErrorCode.RECALC_IN_PROGRESS: "계획을 다시 계산하는 중입니다. 잠시 후 다시 시도해 주세요.",
+    ErrorCode.PLAN_EXISTS: "계획이 만들어진 뒤에는 목차 전체를 다시 저장할 수 없어요. 단원 정보 수정에서 바꿔 주세요.",
 }
 
 

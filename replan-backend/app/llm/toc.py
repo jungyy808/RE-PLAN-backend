@@ -36,9 +36,12 @@ SYSTEM_PROMPT = """너는 교재 목차 이미지를 구조화하는 도구다.
 날짜나 학습 일정은 절대 만들지 않는다."""
 
 
-def analyze_toc(images: list[tuple[bytes, str]], *, fallback: bool = True) -> TocAnalysis:
-    """images: (바이트, media_type) 목록, 화면에서 정한 순서 그대로."""
+def analyze_toc(images: list[tuple[bytes, str]], *, fallback: bool | None = None) -> TocAnalysis:
+    """images: (바이트, media_type) 목록, 화면에서 정한 순서 그대로.
+    fallback을 생략하면 LLM_FALLBACK_ON_ERROR 설정을 따른다."""
     s = get_settings()
+    if fallback is None:
+        fallback = s.llm_fallback_on_error
     if s.llm_mock or not s.llm_api_key:
         return sqld_mock()
 
